@@ -24,7 +24,7 @@ public static class CronExpressionUtil
         if ((uint)(interval - 1) > 58u)
             throw new ArgumentOutOfRangeException(nameof(interval));
 
-        using var psb = new PooledStringBuilder();
+        using var psb = new PooledStringBuilder(stackalloc char[48]);
         psb.Append("*/");
         psb.Append(interval);
         psb.Append(" * * * *");
@@ -48,7 +48,7 @@ public static class CronExpressionUtil
         if ((uint)minute > 59u)
             throw new ArgumentOutOfRangeException(nameof(minute));
 
-        using var psb = new PooledStringBuilder();
+        using var psb = new PooledStringBuilder(stackalloc char[48]);
         psb.Append(minute);
         psb.Append(" */");
         psb.Append(interval);
@@ -102,7 +102,7 @@ public static class CronExpressionUtil
 
         ValidateHourMinute(hour, minute);
 
-        using var psb = new PooledStringBuilder();
+        using var psb = new PooledStringBuilder(stackalloc char[48]);
         psb.Append(minute);
         psb.Append(' ');
         psb.Append(hour);
@@ -152,7 +152,7 @@ public static class CronExpressionUtil
     [Pure]
     public static string Format(int minute, int hour, string dom, string month, string dow)
     {
-        using var psb = new PooledStringBuilder();
+        using var psb = new PooledStringBuilder(stackalloc char[48]);
 
         psb.Append(minute);
         psb.Append(' ');
