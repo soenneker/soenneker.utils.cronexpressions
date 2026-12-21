@@ -24,11 +24,15 @@ public static class CronExpressionUtil
         if ((uint)(interval - 1) > 58u)
             throw new ArgumentOutOfRangeException(nameof(interval));
 
-        using var psb = new PooledStringBuilder(stackalloc char[48]);
-        psb.Append("*/");
-        psb.Append(interval);
-        psb.Append(" * * * *");
-        return psb.ToString();
+        return string.Create(interval < 10 ? 11 : 12, interval, static (text, minutes) =>
+        {
+            text[0] = '*';
+            text[1] = '/';
+            if (minutes >= 10)
+                text[2] = (char)('0' + minutes / 10);
+            text[^9] = (char)('0' + minutes % 10);
+            " * * * *".AsSpan().CopyTo(text[^8..]);
+        });
     }
 
     /// <summary>
