@@ -14,6 +14,30 @@ public class CronExpressionsUtilTests : HostedUnitTest
     }
 
     [Test]
+    public void FieldWidthsAndIntervalLimits()
+    {
+        for (int interval = 1; interval <= 59; interval++)
+            CronExpressionUtil.EveryXMinutes(interval).Should().Be($"*/{interval} * * * *");
+
+        CronExpressionUtil.EveryXHours(23, 59).Should().Be("59 */23 * * *");
+        CronExpressionUtil.EveryXHours(1).Should().Be("0 */1 * * *");
+        CronExpressionUtil.MonthlyAt(31, 23, 59).Should().Be("59 23 31 * *");
+        CronExpressionUtil.WeekdaysAt(9).Should().Be("0 9 * * MON-FRI");
+        CronExpressionUtil.WeekendsAt(12, 5).Should().Be("5 12 * * SAT,SUN");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => CronExpressionUtil.EveryXMinutes(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => CronExpressionUtil.EveryXMinutes(60));
+    }
+
+    [Test]
+    public void FormatPreservesArbitraryFields()
+    {
+        CronExpressionUtil.Format(0, 12, "1,2", "*", "MON").Should().Be("0 12 1,2 * MON");
+        CronExpressionUtil.Format(int.MinValue, 100, "*", "*", "*").Should().Be("-2147483648 100 * * *");
+        CronExpressionUtil.Format(59, 23, "", "", "").Should().Be("59 23   ");
+    }
+
+    [Test]
     public void Default()
     {
         CronExpressionUtil.DailyAt(9, 30).Should().Be("30 9 * * *");

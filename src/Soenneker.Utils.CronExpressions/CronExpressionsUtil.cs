@@ -3,6 +3,7 @@ using Soenneker.Utils.PooledStringBuilders;
 using System;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace Soenneker.Utils.CronExpressions;
 
@@ -11,6 +12,8 @@ namespace Soenneker.Utils.CronExpressions;
 /// </summary>
 public static class CronExpressionUtil
 {
+    private static readonly string?[] _minuteIntervals = new string?[59];
+
     /// <summary>
     /// Creates a CRON expression that triggers every specified number of minutes.
     /// </summary>
@@ -24,15 +27,22 @@ public static class CronExpressionUtil
         if ((uint)(interval - 1) > 58u)
             throw new ArgumentOutOfRangeException(nameof(interval));
 
-        return string.Create(interval < 10 ? 11 : 12, interval, static (text, minutes) =>
+        // The validated range bounds retention to 59 immutable expressions.
+        ref string? slot = ref _minuteIntervals[interval - 1];
+        string? cached = Volatile.Read(ref slot);
+        if (cached is not null)
+            return cached;
+
+        string expression = string.Create(interval < 10 ? 11 : 12, interval, static (text, minutes) =>
         {
             text[0] = '*';
             text[1] = '/';
-            if (minutes >= 10)
-                text[2] = (char)('0' + minutes / 10);
-            text[^9] = (char)('0' + minutes % 10);
+            WriteField(text[2..], minutes);
             " * * * *".AsSpan().CopyTo(text[^8..]);
         });
+
+        Volatile.Write(ref slot, expression);
+        return expression;
     }
 
     /// <summary>
@@ -52,12 +62,7 @@ public static class CronExpressionUtil
         if ((uint)minute > 59u)
             throw new ArgumentOutOfRangeException(nameof(minute));
 
-        using var psb = new PooledStringBuilder(stackalloc char[48]);
-        psb.Append(minute);
-        psb.Append(" */");
-        psb.Append(interval);
-        psb.Append(" * * *");
-        return psb.ToString();
+        return FormatSchedule(minute, interval, " */", " * * *");
     }
 
     /// <summary>
@@ -71,7 +76,7 @@ public static class CronExpressionUtil
     public static string DailyAt(int hour, int minute = 0)
     {
         ValidateHourMinute(hour, minute);
-        return Format(minute, hour, "*", "*", "*");
+        return FormatSchedule(minute, hour, " ", " * * *");
     }
 
     /// <summary>
@@ -106,14 +111,16 @@ public static class CronExpressionUtil
 
         ValidateHourMinute(hour, minute);
 
-        using var psb = new PooledStringBuilder(stackalloc char[48]);
-        psb.Append(minute);
-        psb.Append(' ');
-        psb.Append(hour);
-        psb.Append(' ');
-        psb.Append(dayOfMonth);
-        psb.Append(" * *");
-        return psb.ToString();
+        int length = Width(minute) + Width(hour) + Width(dayOfMonth) + 6;
+        return string.Create(length, (minute, hour, dayOfMonth), static (text, fields) =>
+        {
+            int pos = WriteField(text, fields.minute);
+            text[pos++] = ' ';
+            pos += WriteField(text[pos..], fields.hour);
+            text[pos++] = ' ';
+            pos += WriteField(text[pos..], fields.dayOfMonth);
+            " * *".AsSpan().CopyTo(text[pos..]);
+        });
     }
 
     /// <summary>
@@ -127,7 +134,7 @@ public static class CronExpressionUtil
     public static string WeekdaysAt(int hour, int minute = 0)
     {
         ValidateHourMinute(hour, minute);
-        return Format(minute, hour, "*", "*", "MON-FRI");
+        return FormatSchedule(minute, hour, " ", " * * MON-FRI");
     }
 
     /// <summary>
@@ -141,7 +148,7 @@ public static class CronExpressionUtil
     public static string WeekendsAt(int hour, int minute = 0)
     {
         ValidateHourMinute(hour, minute);
-        return Format(minute, hour, "*", "*", "SAT,SUN");
+        return FormatSchedule(minute, hour, " ", " * * SAT,SUN");
     }
 
     /// <summary>
@@ -156,6 +163,26 @@ public static class CronExpressionUtil
     [Pure]
     public static string Format(int minute, int hour, string dom, string month, string dow)
     {
+        // Format also accepts arbitrary signed fields. Keep the general path for those inputs.
+        if ((uint)minute < 100 && (uint)hour < 100)
+        {
+            int length = checked(Width(minute) + Width(hour) + 4 + dom.AsSpan().Length + month.AsSpan().Length + dow.AsSpan().Length);
+            return string.Create(length, (minute, hour, dom, month, dow), static (text, fields) =>
+            {
+                int pos = WriteField(text, fields.minute);
+                text[pos++] = ' ';
+                pos += WriteField(text[pos..], fields.hour);
+                text[pos++] = ' ';
+                fields.dom.AsSpan().CopyTo(text[pos..]);
+                pos += fields.dom.AsSpan().Length;
+                text[pos++] = ' ';
+                fields.month.AsSpan().CopyTo(text[pos..]);
+                pos += fields.month.AsSpan().Length;
+                text[pos++] = ' ';
+                fields.dow.AsSpan().CopyTo(text[pos..]);
+            });
+        }
+
         using var psb = new PooledStringBuilder(stackalloc char[48]);
 
         psb.Append(minute);
@@ -196,6 +223,35 @@ public static class CronExpressionUtil
             return "SUN";
 
         throw new ArgumentOutOfRangeException(nameof(day));
+    }
+
+    private static string FormatSchedule(int minute, int hour, string separator, string suffix)
+    {
+        int length = Width(minute) + separator.Length + Width(hour) + suffix.Length;
+        return string.Create(length, (minute, hour, separator, suffix), static (text, fields) =>
+        {
+            int pos = WriteField(text, fields.minute);
+            fields.separator.AsSpan().CopyTo(text[pos..]);
+            pos += fields.separator.Length;
+            pos += WriteField(text[pos..], fields.hour);
+            fields.suffix.AsSpan().CopyTo(text[pos..]);
+        });
+    }
+
+    // Validated schedule fields are always one or two decimal digits.
+    private static int Width(int value) => value < 10 ? 1 : 2;
+
+    private static int WriteField(Span<char> text, int value)
+    {
+        if (value < 10)
+        {
+            text[0] = (char)('0' + value);
+            return 1;
+        }
+
+        text[0] = (char)('0' + value / 10);
+        text[1] = (char)('0' + value % 10);
+        return 2;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
